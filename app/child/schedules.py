@@ -15,7 +15,7 @@ from sqlalchemy import delete, select
 from .. import repo
 from ..db import ChildBot, ChildChat, Database, Schedule, ScheduleDest, ScheduleItem
 from ..ui import CP, Screen, cbtn, kb, send, show
-from .content import (buttons_markup, buttons_text, load_media, media_from_message, media_summary, parse_buttons,
+from .content import (BUTTONS_HELP, button_source, buttons_markup, buttons_text, load_media, media_from_message, media_summary, parse_buttons,
                       send_post)
 from .flow import ChildFlow, ask
 from .scheduling import (MIN_INTERVAL, WEEKDAYS, days_text, get_acervo, hhmm, interval_text, next_text,
@@ -562,10 +562,8 @@ async def on_schedule(cb: CallbackQuery, callback_data: CP, state: FSMContext, b
                              "emoji premium e formatação ficam como você mandar). Envie <code>-</code> para apagar.",
                              cbtn("❌ Cancelar", "msgc", "", i), sch_id=i)
         if a == "btn":
-            return await ask(cb, state, "msg_btn", "🔠 <b>Botões de link</b>\n\nUm por linha: <code>Texto - link</code>. "
-                             "Dois na mesma linha: separe com <code>|</code>.\nExemplo:\n"
-                             "<code>Entrar - https://t.me/seugrupo | Site - seusite.com</code>\n\n"
-                             "Envie <code>-</code> para apagar.", cbtn("❌ Cancelar", "msgc", "", i), sch_id=i)
+            return await ask(cb, state, "msg_btn", "🔠 <b>Botões de link</b>\n\n" + BUTTONS_HELP +
+                             "\n\nEnvie <code>-</code> para apagar.", cbtn("❌ Cancelar", "msgc", "", i), sch_id=i)
         if a == "media":
             await state.set_state(ChildFlow.media)
             await state.update_data(sch_id=i)
@@ -795,7 +793,7 @@ async def handle_input(kind: str, data: dict, message: Message, child: ChildBot,
         if raw == "-":
             value = ""
         else:
-            rows, errors = parse_buttons(message.text)
+            rows, errors = parse_buttons(button_source(message))
             if errors or not rows:
                 return "Não entendi: " + escape(", ".join(errors) or raw) + \
                     "\nUse <code>Texto - link</code>, um por linha. Tente de novo ou /cancelar."

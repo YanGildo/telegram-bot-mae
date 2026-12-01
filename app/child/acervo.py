@@ -14,7 +14,7 @@ from sqlalchemy import func, select
 from .. import repo
 from ..db import Acervo, AcervoItem, ChildBot, ChildChat, Database, Schedule
 from ..ui import CP, Screen, cbtn, kb, show
-from .content import (buttons_markup, buttons_text, load_media, media_from_message, media_icon, parse_buttons,
+from .content import (BUTTONS_HELP, button_source, buttons_markup, buttons_text, load_media, media_from_message, media_icon, parse_buttons,
                       plain_len, send_post)
 from .flow import ask
 from .scheduling import acervo_caption, get_acervo, next_text, to_local
@@ -241,10 +241,7 @@ INPUTS = {
                       "(para adicionar outro, toque em ➕ de novo)."),
     3: ("acv_footer", "📎 <b>Texto universal</b>\n\nVai no fim de todo post, depois da legenda "
                       "(ex.: chamada para o seu canal). Envie <code>-</code> para apagar."),
-    4: ("acv_buttons", "🔠 <b>Botões de link</b>\n\nUm botão por linha, no formato <code>Texto - link</code>. "
-                       "Para dois na mesma linha, separe com <code>|</code>.\nExemplo:\n"
-                       "<code>Entrar no VIP - https://t.me/seucanal\nSite - seusite.com | Suporte - @seuuser</code>\n\n"
-                       "Envie <code>-</code> para apagar."),
+    4: ("acv_buttons", "🔠 <b>Botões de link</b>\n\n" + BUTTONS_HELP + "\n\nEnvie <code>-</code> para apagar."),
 }
 
 
@@ -255,7 +252,7 @@ async def handle_input(kind: str, message: Message, child: ChildBot, db: Databas
         acv = await s.scalar(select(Acervo).where(Acervo.child_id == child.id))
         if kind == "acv_buttons":
             if value:
-                rows, errors = parse_buttons(message.text)
+                rows, errors = parse_buttons(button_source(message))
                 if errors or not rows:
                     return "Não entendi: " + escape(", ".join(errors) or raw) + \
                         "\nUse <code>Texto - link</code>, um por linha. Tente de novo ou /cancelar."

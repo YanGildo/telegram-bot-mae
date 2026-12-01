@@ -149,3 +149,12 @@ async def child_chats(db: Database, child_id: int, only_present: bool = True,
         if only_present:
             q = q.where(ChildChat.bot_status.in_(("administrator", "member", "creator")))
         return list(await s.scalars(q.order_by(ChildChat.type, ChildChat.title)))
+
+
+async def account_ids(db: Database) -> list[int]:
+    async with db.session() as s:
+        return list(await s.scalars(select(Account.telegram_user_id)))
+
+
+async def count_accounts(db: Database) -> int:
+    return len(await account_ids(db))

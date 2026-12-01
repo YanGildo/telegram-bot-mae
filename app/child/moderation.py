@@ -87,10 +87,10 @@ async def ban_everywhere(bot: Bot, db: Database, child: ChildBot, target_id: int
         await s.commit()
     ok, failed = [], []
     for c in chats:
-        if c.chat_id == source_chat_id:
-            continue
-        try:
-            await _call(lambda: bot.ban_chat_member(c.chat_id, target_id))
+        try:  # revoke_messages: apaga todas as mensagens da pessoa naquele grupo
+            await _call(lambda: bot.ban_chat_member(c.chat_id, target_id, revoke_messages=True))
+            if c.chat_id == source_chat_id:  # no grupo de origem ela já estava banida: aqui só limpa as mensagens
+                continue
             ok.append(c.title or str(c.chat_id))
         except (TelegramBadRequest, TelegramForbiddenError) as e:
             failed.append(f"{c.title or c.chat_id}: {e.message}")
@@ -100,6 +100,7 @@ async def ban_everywhere(bot: Bot, db: Database, child: ChildBot, target_id: int
                    f"Quem: {label} · <code>{target_id}</code>\n"
                    f"Onde foi banido: {escape(source_title or 'comando /banirtodos')}\n"
                    f"Por: {actor_label}\n\n"
+                   "🧹 As mensagens dela foram apagadas em todos os grupos.\n"
                    f"Banido em {len(ok)} grupo(s)/canal(is)" + (":\n" + "\n".join(f"✅ {escape(x)}" for x in ok) if ok else ".")
                    + ("\n\nNão consegui em:\n" + "\n".join(f"⚠️ {escape(x)}" for x in failed) if failed else ""),
                    unban_all_markup(target_id))

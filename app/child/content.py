@@ -35,8 +35,23 @@ def normalize_url(raw: str) -> str | None:
     return raw if URL_RE.match(raw) else None
 
 
-def parse_buttons(text: str) -> tuple[list[list[tuple[str, str]]], list[str]]:
-    """'Texto - link' por linha; vários na mesma linha separados por | ou &&."""
+COLORS = {"verde": "success", "vermelho": "danger", "azul": "primary",
+          "green": "success", "red": "danger", "blue": "primary"}
+COLOR_NAME = {"success": "verde", "danger": "vermelho", "primary": "azul"}
+EMOJI_TOKEN = re.compile(r"\[e:(\d+)\]")
+
+
+def button_source(message) -> str:
+    """Texto dos botões como a pessoa mandou, com o emoji premium virando [e:ID] (vira o ícone do botão)."""
+    from html import unescape
+    html = getattr(message, "html_text", None) or getattr(message, "text", None) or ""
+    html = re.sub(r'<tg-emoji emoji-id="(\d+)">.*?</tg-emoji>', r"[e:\1]", html, flags=re.S)
+    return unescape(re.sub(r"<[^>]+>", "", html))
+
+
+def parse_buttons(text: str) -> tuple[list[list[tuple[str, str, str | None, str | None]]], list[str]]:
+    """'Texto - link' por linha; vários na mesma linha separados por | ou &&.
+    Opcional no fim: '- verde', '- vermelho' ou '- azul'. Emoji premium no texto vira o ícone do botão."""
     rows, errors = [], []
     for line in (text or "").splitlines():
         line = line.strip()
@@ -47,26 +62,51 @@ def parse_buttons(text: str) -> tuple[list[list[tuple[str, str]]], list[str]]:
             if " - " not in part:
                 errors.append(part)
                 continue
+            style = None
+            head, last = part.rsplit(" - ", 1)
+            if last.strip().lower() in COLORS and " - " in head:
+                style, part = COLORS[last.strip().lower()], head
             label, link = part.rsplit(" - ", 1)
+            icons = EMOJI_TOKEN.findall(label)
+            label = re.sub(r"\s{2,}", " ", EMOJI_TOKEN.sub("", label)).strip()
             link = normalize_url(link)
-            if not label.strip() or not link:
+            if not label or not link:
                 errors.append(part)
                 continue
-            row.append((label.strip()[:64], link))
+            row.append((label[:64], link, style, icons[0] if icons else None))
         if row:
             rows.append(row[:4])
     return rows[:10], errors
 
 
-def buttons_text(rows: list[list[tuple[str, str]]]) -> str:
-    return "\n".join(" | ".join(f"{t} - {u}" for t, u in row) for row in rows)
+def buttons_text(rows) -> str:
+    def one(b):
+        t, u, st, ic = (tuple(b) + (None, None))[:4]
+        return (f"[e:{ic}] " if ic else "") + f"{t} - {u}" + (f" - {COLOR_NAME[st]}" if st else "")
+    return "\n".join(" | ".join(one(b) for b in row) for row in rows)
 
 
-def buttons_markup(stored: str) -> InlineKeyboardMarkup | None:
+def buttons_markup(stored: str, premium: bool = True) -> InlineKeyboardMarkup | None:
     rows, _ = parse_buttons(stored)
     if not rows:
         return None
-    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=t, url=u) for t, u in row] for row in rows])
+    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
+        text=t, url=u, style=st, icon_custom_emoji_id=ic if premium else None) for t, u, st, ic in row] for row in rows])
+
+
+def strip_button_icons(markup):
+    """Sem ícone premium (quando o Telegram recusa): mantém texto, link e cor."""
+    if markup is None:
+        return None
+    return InlineKeyboardMarkup(inline_keyboard=[[b.model_copy(update={"icon_custom_emoji_id": None}) for b in row]
+                                                 for row in markup.inline_keyboard])
+
+
+BUTTONS_HELP = ("Um por linha: <code>Texto - link</code>. Dois na mesma linha: separe com <code>|</code>.\n"
+                "🎨 Cor (opcional, no fim): <code>- verde</code>, <code>- vermelho</code> ou <code>- azul</code>.\n"
+                "⭐ Emoji premium: coloque no texto do botão; ele vira o ícone do botão "
+                "(aparece se a conta que criou o bot tiver Premium).\n"
+                "Exemplo:\n<code>Entrar - https://t.me/seugrupo - verde | Site - seusite.com</code>")
 
 
 # ---------- mídias ----------
@@ -131,9 +171,10 @@ async def send_post(bot: Bot, chat_id: int, text_html: str, media: list[dict],
         return await _send(bot, chat_id, text_html, media, markup, caption_above, lp)
     except TelegramBadRequest:
         plain = strip_custom_emoji(text_html)
-        if plain == text_html:
+        bare = strip_button_icons(markup)
+        if plain == text_html and (markup is None or bare == markup):
             raise
-        return await _send(bot, chat_id, plain, media, markup, caption_above, lp)
+        return await _send(bot, chat_id, plain, media, bare, caption_above, lp)
 
 
 async def _send(bot: Bot, chat_id: int, text: str, media: list[dict], markup, above: bool, lp=None) -> list[int]:

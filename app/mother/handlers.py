@@ -1,10 +1,12 @@
 """Bot mãe: criar bots filhos, ver e gerenciar os seus bots, acesso à plataforma."""
 
+import asyncio
 import logging
 from html import escape
 
 from aiogram import Bot, F, Router
-from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError, TelegramUnauthorizedError
+from aiogram.exceptions import (TelegramBadRequest, TelegramForbiddenError, TelegramNetworkError, TelegramRetryAfter,
+                                TelegramUnauthorizedError)
 from aiogram.filters import Command, CommandObject, CommandStart, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
@@ -28,6 +30,7 @@ class Flow(StatesGroup):
     token = State()  # esperando o token de um bot novo (ou o token novo de um bot existente)
     allow_user = State()  # dono da plataforma liberando alguém
     add_padmin = State()  # dono colocando admin da plataforma
+    broadcast = State()  # dono mandando a mensagem para todos
 
 
 def mae_link(manager: BotManager, param: str) -> str:
@@ -194,6 +197,7 @@ async def screen_access(db: Database, manager: BotManager, is_super: bool = Fals
     rows += [[mbtn(f"❌ {(p.first_name or str(p.telegram_user_id))[:30]}", "acc", "del", p.telegram_user_id)] for p in people]
     rows.append([mbtn("🔒 Fechar para todos" if open_ else "🔓 Abrir para todos", "acc", "toggle")])
     rows.append([mbtn(f"📋 Todos os bots ({len(all_bots)})", "all")])
+    rows.append([mbtn("📢 Mensagem para todos", "bc")])
     if is_super:
         rows.append([mbtn("👑 Admins da plataforma", "padm")])
     rows.append([mbtn("« Início", "home")])
@@ -390,6 +394,30 @@ async def on_button(cb: CallbackQuery, callback_data: MP, state: FSMContext, db:
             await cb.answer()
         await show(cb, await screen_padmins(db, settings))
         return
+    if s_ == "bc" and owner:
+        if a == "send":
+            data = await state.get_data()
+            await state.clear()
+            if not data.get("bc_msg"):
+                await cb.answer("Mande a mensagem de novo.", show_alert=True)
+                return
+            await cb.answer("Enviando…")
+            await show(cb, ("📢 Enviando para todos… te aviso quando terminar.", kb([mbtn("« Acesso", "acc")])))
+            asyncio.create_task(_broadcast(cb.bot, db, manager, uid, data["bc_chat"], data["bc_msg"], data.get("bc_btn")))
+            return
+        if a == "btn":
+            data = await state.get_data()
+            await state.update_data(bc_btn=not data.get("bc_btn", True))
+            await cb.answer()
+            await show(cb, _bc_confirm(not data.get("bc_btn", True), await repo.count_accounts(db)))
+            return
+        await state.set_state(Flow.broadcast)
+        await cb.answer()
+        await show(cb, ("📢 <b>Mensagem para todos</b>\n\nMande aqui a mensagem do jeito que quer que chegue "
+                        "(texto, foto, vídeo, emoji premium, formatação). Ela vai para todo mundo que já iniciou o "
+                        "bot mãe. Antes de enviar eu te mostro como ficou.\n\n/cancelar para desistir.",
+                        kb([mbtn("❌ Cancelar", "acc")])))
+        return
     if s_ in ("acc", "all") and not owner:
         await cb.answer("Só o dono da plataforma.", show_alert=True)
         return
@@ -418,6 +446,60 @@ async def on_button(cb: CallbackQuery, callback_data: MP, state: FSMContext, db:
         await show(cb, await screen_all(db, manager))
         return
     await cb.answer()
+
+
+# ---------- mensagem para todos ----------
+
+def _bc_markup(manager: BotManager, with_btn: bool):
+    if not with_btn:
+        return None
+    from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
+        text="🤖 Criar meu bot", url=mae_link(manager, "criar"), style="success")]])
+
+
+def _bc_confirm(with_btn: bool, total: int) -> Screen:
+    return (f"📢 Essa é a mensagem (acima). Vai para <b>{total}</b> pessoa(s) que iniciaram o bot mãe.\n\n"
+            f"Botão «🤖 Criar meu bot» embaixo: {'✅ sim' if with_btn else '❌ não'}",
+            kb([mbtn(("✅" if with_btn else "❌") + " Botão Criar meu bot", "bc", "btn")],
+               [mbtn("📢 Enviar para todos", "bc", "send", style="success")], [mbtn("❌ Cancelar", "acc")]))
+
+
+async def _broadcast(bot: Bot, db: Database, manager: BotManager, owner_id: int, from_chat: int, msg_id: int,
+                     with_btn) -> None:
+    ok = fail = 0
+    markup = _bc_markup(manager, with_btn is not False)
+    for uid in await repo.account_ids(db):
+        try:
+            await bot.copy_message(uid, from_chat, msg_id, reply_markup=markup)
+            ok += 1
+        except TelegramRetryAfter as e:
+            await asyncio.sleep(e.retry_after + 1)
+            try:
+                await bot.copy_message(uid, from_chat, msg_id, reply_markup=markup)
+                ok += 1
+            except (TelegramBadRequest, TelegramForbiddenError):
+                fail += 1
+        except (TelegramBadRequest, TelegramForbiddenError):
+            fail += 1  # bloqueou o bot ou apagou a conta
+        await asyncio.sleep(0.05)  # ~20 por segundo: dentro do limite do Telegram
+    try:
+        await bot.send_message(owner_id, f"📢 Mensagem para todos enviada.\n✅ Chegou: {ok}\n⚠️ Não chegou: {fail} "
+                                         "(bloquearam o bot ou apagaram a conta)")
+    except (TelegramBadRequest, TelegramForbiddenError):
+        pass
+
+
+@router.message(StateFilter(Flow.broadcast))
+async def broadcast_input(message: Message, state: FSMContext, db: Database, settings: Settings,
+                          manager: BotManager) -> None:
+    if not (settings.is_owner(message.from_user.id) or await repo.is_platform_admin(db, settings, message.from_user.id)):
+        await state.clear()
+        return
+    await state.update_data(bc_chat=message.chat.id, bc_msg=message.message_id, bc_btn=True)
+    await message.bot.copy_message(message.chat.id, message.chat.id, message.message_id,
+                                   reply_markup=_bc_markup(manager, True))
+    await send(message, _bc_confirm(True, await repo.count_accounts(db)))
 
 
 # ---------- textos digitados ----------

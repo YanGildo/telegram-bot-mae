@@ -220,6 +220,29 @@ async def main():
     await click(OWNER, MP(s="acc", a="del", i=222).pack())
     check("mãe: tirar liberação", not await __import__("app.repo", fromlist=["x"]).can_create(db, settings, 222))
 
+    # botões com cor e emoji premium
+    from app.child.content import button_source, buttons_markup, buttons_text, parse_buttons
+    class FakeMsg:
+        html_text = '<tg-emoji emoji-id="5368324170671202286">🔥</tg-emoji> Entrar - t.me/x - verde | Site - site.com'
+    rows, errs = parse_buttons(button_source(FakeMsg()))
+    mk = buttons_markup(buttons_text(rows))
+    b1, b2 = mk.inline_keyboard[0]
+    check("btn: cor e emoji premium no botão", not errs and b1.style == "success" and b1.text == "Entrar"
+          and b1.icon_custom_emoji_id == "5368324170671202286" and b2.style is None and b2.url == "https://site.com")
+
+    # mensagem para todos
+    from aiogram.methods import CopyMessage
+    calls = await click(OWNER, MP(s="acc").pack())
+    check("bc: botão Mensagem para todos", any("📢 Mensagem para todos" in buttons(m) for m in texts(calls)))
+    await click(OWNER, MP(s="bc").pack())
+    calls = await say(OWNER, "Novidade: crie seu bot!")
+    check("bc: mostra prévia antes de enviar", any(isinstance(m, CopyMessage) and m.chat_id == 111 for _, m in calls)
+          and any("📢 Enviar para todos" in buttons(m) for m in texts(calls)))
+    calls = await click(OWNER, MP(s="bc", a="send").pack())
+    await asyncio.sleep(0.5)
+    sent = {m.chat_id for _, m in session.take() if isinstance(m, CopyMessage)}
+    check("bc: envia para todo mundo que iniciou", {111, 222, 333} <= sent)
+
     # admins da plataforma (colocados pelo dono dentro do bot)
     calls = await click(OWNER, MP(s="acc").pack())
     check("padm: dono vê o botão Admins da plataforma", any("👑 Admins da plataforma" in buttons(m) for m in texts(calls)))
@@ -844,7 +867,9 @@ async def main():
     VIL = User(id=4001, is_bot=False, first_name="Vilão")
     calls = await ban_in(ANA_G, OWNER, VIL)
     bans = {m.chat_id for _, m in calls if isinstance(m, BanChatMember) and m.user_id == 4001}
-    check("v6: ban do dono espalha (sem o canal de registros)", bans == {-100602, -100606})
+    check("v6: ban do dono espalha (sem o canal de registros)", bans == {ANA_G.id, -100602, -100606})
+    check("v15: ban em todos apaga as mensagens da pessoa", all(m.revoke_messages for _, m in calls
+                                                              if isinstance(m, BanChatMember) and m.user_id == 4001))
     check("v6: registro com Desbanir de todos", any(m.chat_id == -100605 and "Ban em todos" in m.text
                                                     and "♻️ Desbanir de todos" in buttons(m) for m in texts(calls)))
     calls = await ban_in(ANA_G, BIA, User(id=4002, is_bot=False, first_name="X"))
