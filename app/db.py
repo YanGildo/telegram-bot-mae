@@ -298,6 +298,50 @@ class WordListChat(Base):
     chat_row_id: Mapped[int] = mapped_column(ForeignKey("child_chats.id", ondelete="CASCADE"), index=True)
 
 
+class WordHit(Base):
+    """Banco das mensagens pegas pelas palavras proibidas (texto completo), para achar termos novos."""
+
+    __tablename__ = "word_hits"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    child_id: Mapped[int] = mapped_column(ForeignKey("child_bots.id", ondelete="CASCADE"), index=True)
+    list_id: Mapped[int | None] = mapped_column(Integer, index=True)
+    chat_title: Mapped[str] = mapped_column(String(128), default="")
+    user_id: Mapped[int] = mapped_column(BigInteger)
+    user_name: Mapped[str] = mapped_column(String(128), default="")
+    word: Mapped[str] = mapped_column(String(128), default="")
+    action: Mapped[str] = mapped_column(String(8), default="")
+    text: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class JoinList(Base):
+    """Lista de entrada (v17): palavras de nome/bio + regras, valendo nos grupos escolhidos."""
+
+    __tablename__ = "join_lists"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    child_id: Mapped[int] = mapped_column(ForeignKey("child_bots.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(60), default="Lista")
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    block_words: Mapped[str] = mapped_column(Text, default="")
+    allow_words: Mapped[str] = mapped_column(Text, default="")
+    on_block: Mapped[str] = mapped_column(String(8), default="decline")
+    on_clean: Mapped[str] = mapped_column(String(8), default="approve")
+    need_username: Mapped[bool] = mapped_column(Boolean, default=False)
+    match: Mapped[str] = mapped_column(String(8), default="word")  # word = palavra inteira | contains
+    all_chats: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class JoinListChat(Base):
+    __tablename__ = "join_list_chats"
+    __table_args__ = (UniqueConstraint("list_id", "chat_row_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    list_id: Mapped[int] = mapped_column(ForeignKey("join_lists.id", ondelete="CASCADE"), index=True)
+    chat_row_id: Mapped[int] = mapped_column(ForeignKey("child_chats.id", ondelete="CASCADE"), index=True)
+
+
 class Partnership(Base):
     """Parceria de divulgação entre dois bots filhos: um posta nos grupos do outro, dentro do acordo."""
 
@@ -417,6 +461,24 @@ class Database:
             await conn.run_sync(Base.metadata.create_all)
             await conn.run_sync(_add_missing_columns)
         await self._migrate_word_filters()
+        await self._migrate_join_filters()
+
+    async def _migrate_join_filters(self) -> None:
+        """v17: a entrada por grupo vira «listas» com destinos (uma por grupo, com o nome dele). Nada se perde."""
+        async with self.session() as s:
+            old = list(await s.scalars(select(JoinFilter)))
+            for f in old:
+                if f.enabled or (f.block_words or "").strip() or (f.allow_words or "").strip() or f.need_username:
+                    chat = await s.get(ChildChat, f.chat_row_id)
+                    jl = JoinList(child_id=f.child_id, name=((chat.title if chat else "") or "Lista")[:60],
+                                  enabled=f.enabled, block_words=f.block_words or "", allow_words=f.allow_words or "",
+                                  on_block=f.on_block, on_clean=f.on_clean, need_username=bool(f.need_username))
+                    s.add(jl)
+                    await s.flush()
+                    s.add(JoinListChat(list_id=jl.id, chat_row_id=f.chat_row_id))
+                await s.delete(f)
+            if old:
+                await s.commit()
 
     async def _migrate_word_filters(self) -> None:
         """v15: as listas por grupo viram «listas» com destinos (uma por grupo, com o nome dele)."""

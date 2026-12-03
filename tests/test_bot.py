@@ -627,6 +627,11 @@ async def main():
     await csay(OWNER, "promo")
     calls = await csay(BIA, "promo", chat=ANA_G)
     check("palavras: remover da lista", not any(isinstance(m, (RestrictChatMember, BanChatMember)) for _, m in calls))
+    calls = await cclick(OWNER, CP(s="wl", a="hits", i=W).pack())
+    check("v17: banco guarda a mensagem completa de quem foi pego", any("Olha a PROMOÇÃO, chamá no PV" in m.text for m in texts(calls)))
+    calls = await cclick(OWNER, CP(s="wl", a="hitsf", i=W).pack())
+    from aiogram.methods import SendDocument
+    check("v17: baixa o banco em .txt", any(isinstance(m, SendDocument) for _, m in calls))
     # segunda lista para todos os grupos
     await cclick(OWNER, CP(s="words", a="new").pack())
     async with db.session() as s:
@@ -764,10 +769,15 @@ async def main():
     # entrada por nome e bio
     calls = await cclick(OWNER, CP(s="joins").pack())
     check("v5: tela de entrada explica o link com aprovação", any("Pedir aprovação" in m.text for m in texts(calls)))
-    await cclick(OWNER, CP(s="jf", a="tog", i=grp_row.id).pack())
-    await cclick(OWNER, CP(s="jf", a="addb", i=grp_row.id).pack())
-    calls = await csay(OWNER, "promo, Vip Grátis")
-    check("v5: adiciona palavras bloqueadas", any("Palavras bloqueadas (nome ou bio): 2" in m.text for m in texts(calls)))
+    from app.db import JoinList
+    await cclick(OWNER, CP(s="joins", a="new").pack())
+    async with db.session() as s:
+        JL = (await s.scalar(select(JoinList).where(JoinList.child_id == c1.id))).id
+    await cclick(OWNER, CP(s="jld", a="tog", i=JL, j=grp_row.id).pack())
+    await cclick(OWNER, CP(s="jl", a="tog", i=JL).pack())
+    await cclick(OWNER, CP(s="jl", a="addb", i=JL).pack())
+    calls = await csay(OWNER, "promoções, Vip Grátis, vendo")
+    check("v5: adiciona palavras bloqueadas", any("Palavras bloqueadas (nome ou bio): 3" in m.text for m in texts(calls)))
 
     async def join_req(user, bio):
         r = ChatJoinRequest(chat=ANA_G, from_user=user, user_chat_id=user.id, date=NOW, bio=bio)
@@ -779,19 +789,19 @@ async def main():
           and any(m.chat_id == -100605 and "Entrada recusada" in m.text and "nome" in m.text for m in texts(calls)))
     calls = await join_req(User(id=902, is_bot=False, first_name="Carla", username="carla"), "Entre no meu vip grátis")
     check("v5: bio com palavra bloqueada é recusada (ignora acento)", any(isinstance(m, DeclineChatJoinRequest) for _, m in calls))
-    calls = await join_req(User(id=903, is_bot=False, first_name="Duda", username="duda"), "Amo games")
-    check("v5: quem passa é aprovado, sem mensagem no registro", any(isinstance(m, ApproveChatJoinRequest) for _, m in calls)
+    calls = await join_req(User(id=903, is_bot=False, first_name="Duda", username="duda"), "Amo games, vivendo intensamente")
+    check("v5/v17: quem passa é aprovado (vivendo ≠ vendo), sem mensagem no registro", any(isinstance(m, ApproveChatJoinRequest) for _, m in calls)
           and not any(m.chat_id == -100605 for m in texts(calls)))
-    await cclick(OWNER, CP(s="jf", a="user", i=grp_row.id).pack())
+    await cclick(OWNER, CP(s="jl", a="user", i=JL).pack())
     calls = await join_req(User(id=904, is_bot=False, first_name="Sem Arroba"), "")
     check("v5: exigir @ recusa quem não tem", any(isinstance(m, DeclineChatJoinRequest) for _, m in calls))
-    await cclick(OWNER, CP(s="jf", a="adda", i=grp_row.id).pack())
+    await cclick(OWNER, CP(s="jl", a="adda", i=JL).pack())
     await csay(OWNER, "games")
     calls = await join_req(User(id=905, is_bot=False, first_name="Eva", username="eva"), "Viajante")
     check("v5: com lista de liberação, quem não tem a palavra fica esperando",
           not any(isinstance(m, (ApproveChatJoinRequest, DeclineChatJoinRequest)) for _, m in calls)
           and not any(m.chat_id == -100605 for m in texts(calls)))
-    await cclick(OWNER, CP(s="jf", a="tog", i=grp_row.id).pack())
+    await cclick(OWNER, CP(s="jl", a="tog", i=JL).pack())
     calls = await join_req(User(id=906, is_bot=False, first_name="Promo"), "")
     check("v5: entrada desligada não mexe nos pedidos", not any(isinstance(m, (ApproveChatJoinRequest, DeclineChatJoinRequest))
                                                                 for _, m in calls))

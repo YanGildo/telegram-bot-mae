@@ -15,7 +15,7 @@ from aiogram.types import CallbackQuery, ChatPermissions, Message
 from sqlalchemy import delete, select
 
 from .. import repo
-from ..db import ChildBot, ChildChat, Database, PendingDelete, WarnCount, WordList, WordListChat, utcnow
+from ..db import ChildBot, ChildChat, Database, PendingDelete, WarnCount, WordHit, WordList, WordListChat, utcnow
 from ..ui import CP, Screen, cbtn, kb, show
 from .flow import ask
 from .logs import LG, action_markup, send_log, who
@@ -143,11 +143,33 @@ async def screen_list(child: ChildBot, db: Database, wl: WordList) -> Screen:
                      cbtn("Depois: " + {"mute": "🔇", "kick": "❗", "ban": "🚷"}[wl.warn_then], "wl", "wt", i)])
     rows += [[cbtn("🔎 Busca: " + ("exata" if wl.match == "exact" else "contém"), "wl", "match", i)],
              [cbtn("➕ Adicionar", "wl", "add", i), cbtn("➖ Remover", "wl", "rem", i)],
-             [cbtn(f"🔤 Ver palavras ({len(word_list(wl))})", "wl", "list", i)],
+             [cbtn(f"🔤 Ver palavras ({len(word_list(wl))})", "wl", "list", i),
+              cbtn(f"📜 Mensagens pegas ({await hit_count(db, wl.id)})", "wl", "hits", i)],
              [cbtn("📍 Grupos " + ("(todos)" if wl.all_chats else f"({len(names)})"), "wld", "", i, style="primary")],
              [cbtn("✏️ Nome", "wl", "name", i), cbtn("🗑 Apagar lista", "wl", "kill1", i)],
              [cbtn("« Listas", "words")]]
     return text, kb(*rows)
+
+
+async def hit_count(db: Database, list_id: int) -> int:
+    async with db.session() as s:
+        return len(list(await s.scalars(select(WordHit.id).where(WordHit.list_id == list_id))))
+
+
+async def screen_hits(db: Database, wl: WordList) -> Screen:
+    async with db.session() as s:
+        hits = list(await s.scalars(select(WordHit).where(WordHit.list_id == wl.id)
+                                    .order_by(WordHit.id.desc()).limit(8)))
+    lines = [f"📜 <b>Mensagens pegas</b> · {escape(wl.name)}\n",
+             "O texto completo de quem foi pego, para você achar outros termos usados junto. "
+             "Aqui aparecem as últimas; em 📄 Baixar todas vem o arquivo com tudo.\n"]
+    for h in hits:
+        lines.append(f"<b>{h.created_at:%d/%m %H:%M}</b> · {escape(h.chat_title)} · palavra <code>{escape(h.word)}</code>\n"
+                     f"<blockquote expandable>{escape(h.text[:400]) or '<i>sem texto</i>'}</blockquote>")
+    if not hits:
+        lines.append("<i>Nenhuma ainda.</i>")
+    rows = [[cbtn("📄 Baixar todas (.txt)", "wl", "hitsf", wl.id)], [cbtn("🧹 Limpar o banco", "wl", "hitsc", wl.id)]] if hits else []
+    return "\n".join(lines)[:4000], kb(*rows, [cbtn("« Voltar", "wl", "", wl.id)])
 
 
 async def screen_dests(child: ChildBot, db: Database, wl: WordList) -> Screen:
@@ -256,6 +278,25 @@ async def on_words(cb: CallbackQuery, callback_data: CP, state: FSMContext, chil
         body = "\n".join(f"• {escape(w)}" for w in words) or "<i>Lista vazia.</i>"
         await cb.answer()
         return await show(cb, (f"🔤 <b>{escape(wl.name)}</b>\n\n{body}"[:4000], kb([cbtn("« Voltar", "wl", "", i)])))
+    elif a == "hits":
+        await cb.answer()
+        return await show(cb, await screen_hits(db, wl))
+    elif a == "hitsc":
+        async with db.session() as s:
+            await s.execute(delete(WordHit).where(WordHit.list_id == wl.id))
+            await s.commit()
+        await cb.answer("Banco limpo.")
+        return await show(cb, await screen_hits(db, wl))
+    elif a == "hitsf":
+        from aiogram.types import BufferedInputFile
+        async with db.session() as s:
+            hits = list(await s.scalars(select(WordHit).where(WordHit.list_id == wl.id).order_by(WordHit.id)))
+        body = "\n\n".join(f"[{h.created_at:%d/%m/%Y %H:%M}] {h.chat_title} · {h.user_name} ({h.user_id}) · "
+                            f"palavra: {h.word}\n{h.text}" for h in hits)
+        await cb.answer()
+        await cb.bot.send_document(cb.from_user.id, BufferedInputFile(body.encode("utf-8"), f"mensagens-{wl.name}.txt"),
+                                   caption=f"📜 {len(hits)} mensagem(ns) pegas pela lista «{escape(wl.name)}».")
+        return
     elif a == "kill1":
         await cb.answer()
         return await show(cb, (f"🗑 <b>Apagar «{escape(wl.name)}»?</b>\n\nAs palavras dela deixam de valer em todos "
@@ -375,7 +416,14 @@ async def on_group_text(message: Message, bot: Bot, child: ChildBot, db: Databas
 async def _apply(bot: Bot, db: Database, child: ChildBot, message: Message, f, word: str = "") -> None:
     chat_id, user = message.chat.id, message.from_user
     where = escape(message.chat.title or str(chat_id))
-    said = escape((message.text or message.caption or "")[:200])
+    full = message.text or message.caption or ""
+    said = escape(full[:1500])
+    action0 = f.action if f.action != "warn" else "warn"
+    async with db.session() as s:  # banco com a mensagem completa, para achar termos novos
+        s.add(WordHit(child_id=child.id, list_id=getattr(f, "id", None), chat_title=(message.chat.title or "")[:128],
+                      user_id=user.id, user_name=(user.full_name or "")[:128], word=word[:128], action=action0,
+                      text=full[:4000]))
+        await s.commit()
     name = f'<a href="tg://user?id={user.id}">{escape(user.first_name or "usuário")}</a>'
     if f.delete:
         try:
