@@ -362,13 +362,17 @@ async def _is_exempt(bot: Bot, db: Database, child: ChildBot, chat_id: int, user
 
 
 async def _notice(bot: Bot, db: Database, child: ChildBot, chat_id: int, text: str) -> None:
+    from .cleaner import notice_minutes
     try:
         m = await bot.send_message(chat_id, text)
     except (TelegramBadRequest, TelegramForbiddenError):
         return
+    mins = await notice_minutes(db, child.id, chat_id)  # 🗑 Apagar mensagens → exclusão cronometrada
+    if mins is not None and mins < 0:
+        return
     async with db.session() as s:
         s.add(PendingDelete(child_id=child.id, chat_id=chat_id, message_ids=str(m.message_id),
-                            due_at=utcnow() + timedelta(seconds=NOTICE_SECONDS)))
+                            due_at=utcnow() + (timedelta(minutes=mins) if mins else timedelta(seconds=NOTICE_SECONDS))))
         await s.commit()
 
 
@@ -393,6 +397,10 @@ async def on_group_text(message: Message, bot: Bot, child: ChildBot, db: Databas
                                                                 ChildChat.partner_of.is_not(None)))
     if partner_row is not None:  # grupo de parceiro: só conta mensagens, não modera
         await on_group_message(bot, db, settings, child.id, message.chat.id)
+        return
+    from . import cleaner
+    if await cleaner.process(message, bot, child, db,
+                             lambda uid: _is_exempt(bot, db, child, message.chat.id, uid)):
         return
     if await check_spam(message, bot, child, db):
         return

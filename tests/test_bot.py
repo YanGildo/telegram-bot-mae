@@ -766,6 +766,41 @@ async def main():
         f.action = "off"
         await s.commit()
 
+    # 🗑 apagar mensagens (estilo Group Help)
+    from app.db import CleanList, PendingDelete as PD
+    calls = await cclick(OWNER, CP(s="clean").pack())
+    check("v18: tela Apagar mensagens", any("💥 Apagar todas as mensagens" in buttons(m) for m in texts(calls)))
+    await cclick(OWNER, CP(s="clean", a="new").pack())
+    async with db.session() as s:
+        CL = (await s.scalar(select(CleanList).where(CleanList.child_id == c1.id))).id
+    await cclick(OWNER, CP(s="cld", a="tog", i=CL, j=grp_row.id).pack())
+    await cclick(OWNER, CP(s="cl", a="cu", i=CL, j=2).pack())  # usuários: / ! .
+    calls = await csay(BIA, "!regras", chat=ANA_G)
+    check("v18: apaga comando de usuário", any(isinstance(m, DeleteMessage) for _, m in calls))
+    calls = await csay(BIA, "...tudo bem", chat=ANA_G)
+    check("v18: reticências não é comando", not any(isinstance(m, DeleteMessage) for _, m in calls))
+    calls = await cclick(OWNER, CP(s="cl", a="s_join", i=CL).pack())
+    check("v18: serviço Entrada vira 💥 na hora", any("Entrada: 💥 na hora" in m.text for m in texts(calls)))
+    join_msg = Message(message_id=nid(), date=NOW, chat=ANA_G, from_user=BIA, new_chat_members=[BIA])
+    calls = await feed(child_dp, cbot, message=join_msg)
+    check("v18: apaga mensagem de entrada", any(isinstance(m, DeleteMessage) for _, m in calls))
+    await cclick(OWNER, CP(s="cl", a="aon", i=CL).pack())
+    await cclick(OWNER, CP(s="cl", a="atype", i=CL, j=1).pack())  # só foto/vídeo
+    await csay(User(id=4321, is_bot=False, first_name="Zé"), "texto normal", chat=ANA_G)
+    async with db.session() as s:
+        n_txt = len(list(await s.scalars(select(PD).where(PD.chat_id == ANA_G.id))))
+    pmsg = Message(message_id=nid(), date=NOW, chat=ANA_G, from_user=User(id=4321, is_bot=False, first_name="Zé"),
+                   photo=[PhotoSize(file_id="p", file_unique_id="pu", width=1, height=1)])
+    await feed(child_dp, cbot, message=pmsg)
+    async with db.session() as s:
+        n_ph = len(list(await s.scalars(select(PD).where(PD.chat_id == ANA_G.id))))
+    check("v18: autodestrutor agenda só o tipo escolhido", n_ph == n_txt + 1)
+    await cclick(OWNER, CP(s="cl", a="aon", i=CL).pack())
+    await cclick(OWNER, CP(s="clean", a="wipe2", j=grp_row.id).pack())
+    await asyncio.sleep(0.3)
+    check("v18: apagar todas as mensagens", any(isinstance(m, DeleteMessages) for _, m in session.take()))
+    await cclick(OWNER, CP(s="cl", a="kill2", i=CL).pack())
+
     # entrada por nome e bio
     calls = await cclick(OWNER, CP(s="joins").pack())
     check("v5: tela de entrada explica o link com aprovação", any("Pedir aprovação" in m.text for m in texts(calls)))

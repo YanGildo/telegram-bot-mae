@@ -15,7 +15,7 @@ from .. import repo
 from ..db import ChildAdmin, ChildBot, ChildChat, Database, utcnow
 from ..manager import BotManager
 from ..ui import CP, Screen, cbtn, kb, send, show, url
-from . import acervo, joins, moderation, partners, schedules, words
+from . import acervo, cleaner, joins, moderation, partners, schedules, words
 from .flow import ChildFlow
 from .scheduling import get_acervo, run_schedule
 
@@ -101,7 +101,7 @@ async def screen_home(child: ChildBot, db: Database) -> Screen:
                     [cbtn("🗂 Acervo", "acv"), cbtn("🔁 Mensagens repetidas", "schs", "msg")],
                     [cbtn("🚫 Palavras proibidas", "words"), cbtn("🚪 Entrada", "joins")],
                     [cbtn("🤝 Parcerias", "parc"), cbtn("🔨 Ban em todos", "ban")],
-                    [cbtn("🧹 Anti-spam", "spam")],
+                    [cbtn("🧹 Anti-spam", "spam"), cbtn("🗑 Apagar mensagens", "clean")],
                     [cbtn("📋 Registros", "logc"), cbtn("👮 Admins do bot", "admins")],
                     [cbtn("❓ Ajuda", "help")])
 
@@ -351,6 +351,8 @@ async def typed_input(message: Message, state: FSMContext, child: ChildBot, db: 
         result = await words.handle_input(kind, data, message, child, db)
     elif kind.startswith("join_"):
         result = await joins.handle_input(kind, data, message, child, db)
+    elif kind.startswith("clean_"):
+        result = await cleaner.handle_input(kind, data, message, child, db)
     elif kind.startswith("mod_"):
         result = await moderation.handle_input(kind, message, message.bot, child, db)
     elif kind.startswith("parc_"):
@@ -588,4 +590,5 @@ async def on_my_member(event: ChatMemberUpdated, bot: Bot, child: ChildBot, db: 
 
 
 # as telas de acervo, programações e palavras ficam em arquivos próprios (vêm depois dos comandos acima)
-router.include_routers(moderation.router, partners.router, schedules.router, acervo.router, joins.router, words.router)
+router.include_routers(moderation.router, partners.router, schedules.router, acervo.router, joins.router, cleaner.router,
+                       words.router)

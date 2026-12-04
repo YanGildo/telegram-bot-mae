@@ -342,6 +342,34 @@ class JoinListChat(Base):
     chat_row_id: Mapped[int] = mapped_column(ForeignKey("child_chats.id", ondelete="CASCADE"), index=True)
 
 
+class CleanList(Base):
+    """Apagar mensagens (v18), estilo Group Help: comandos, serviço, avisos do bot, autodestrutor."""
+
+    __tablename__ = "clean_lists"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    child_id: Mapped[int] = mapped_column(ForeignKey("child_bots.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(60), default="Config")
+    all_chats: Mapped[bool] = mapped_column(Boolean, default=False)
+    cmd_admin: Mapped[str] = mapped_column(String(8), default="off")  # off | slash | all
+    cmd_users: Mapped[str] = mapped_column(String(8), default="off")
+    svc: Mapped[str] = mapped_column(Text, default="{}")  # JSON tipo → -1 não apaga · 0 na hora · N minutos
+    notice_min: Mapped[int] = mapped_column(Integer, default=1)  # avisos de punição do bot; -1 = não apagar
+    auto_on: Mapped[bool] = mapped_column(Boolean, default=False)
+    auto_min: Mapped[int] = mapped_column(Integer, default=60)
+    auto_types: Mapped[str] = mapped_column(Text, default="")  # vírgulas; vazio = todos
+    auto_admins: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class CleanListChat(Base):
+    __tablename__ = "clean_list_chats"
+    __table_args__ = (UniqueConstraint("list_id", "chat_row_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    list_id: Mapped[int] = mapped_column(ForeignKey("clean_lists.id", ondelete="CASCADE"), index=True)
+    chat_row_id: Mapped[int] = mapped_column(ForeignKey("child_chats.id", ondelete="CASCADE"), index=True)
+
+
 class Partnership(Base):
     """Parceria de divulgação entre dois bots filhos: um posta nos grupos do outro, dentro do acordo."""
 
